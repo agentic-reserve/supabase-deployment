@@ -1,0 +1,177 @@
+# Default values for ARGUS Supabase Helm chart
+# This is a YAML-formatted file.
+
+# Global settings
+global:
+  nameOverride: ""
+  fullnameOverride: ""
+  
+  # libcrux security settings
+  libcrux:
+    enabled: true
+    pqCrypto: false  # Disabled by default for development
+    tlsVersion: "1.2"
+    cipherSuites: "AES128-GCM-SHA256"
+    kemAlgorithm: "ML-KEM-512"
+    signatureAlgorithm: "ML-DSA-44"
+
+# Database
+db:
+  enabled: true
+  image:
+    repository: supabase/postgres
+    tag: 15.1.1.78
+    pullPolicy: IfNotPresent
+  
+  replicaCount: 1
+  
+  persistence:
+    enabled: true
+    storageClass: ""
+    accessMode: ReadWriteOnce
+    size: 10Gi
+  
+  resources:
+    limits:
+      cpu: 1000m
+      memory: 2Gi
+    requests:
+      cpu: 500m
+      memory: 1Gi
+  
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 999
+    fsGroup: 999
+
+# Kong
+kong:
+  enabled: true
+  image:
+    repository: kong
+    tag: 3.5.0
+  
+  replicaCount: 1
+  
+  service:
+    type: ClusterIP
+    port: 80
+    targetPort: 8000
+
+# Auth
+auth:
+  enabled: true
+  image:
+    repository: supabase/gotrue
+    tag: v2.143.0
+  
+  replicaCount: 1
+  
+  jwt:
+    secretName: ""
+    algorithm: HS256
+    exp: 3600
+    pqEnabled: false
+
+# Rest
+rest:
+  enabled: true
+  image:
+    repository: postgrest/postgrest
+    tag: v12.2.0
+  
+  replicaCount: 1
+
+# Realtime
+realtime:
+  enabled: true
+  image:
+    repository: supabase/realtime
+    tag: v2.28.32
+  
+  replicaCount: 1
+  
+  encryption:
+    enabled: false
+
+# Storage
+storage:
+  enabled: true
+  image:
+    repository: supabase/storage-api
+    tag: v1.0.6
+  
+  replicaCount: 1
+  
+  encryption:
+    enabled: false
+  
+  persistence:
+    enabled: true
+    size: 10Gi
+
+# Functions
+functions:
+  enabled: true
+  image:
+    repository: supabase/edge-runtime
+    tag: v1.54.6
+  
+  replicaCount: 1
+  
+  security:
+    sandbox: false
+    networkPolicy: false
+    pqEnabled: false
+
+# Analytics
+analytics:
+  enabled: true
+  image:
+    repository: supabase/logflare
+    tag: 1.4.0
+  
+  replicaCount: 1
+
+# Studio
+studio:
+  enabled: true
+  image:
+    repository: supabase/studio
+    tag: 20240422-5bb8a45
+  
+  replicaCount: 1
+
+# Meta
+meta:
+  enabled: true
+  image:
+    repository: supabase/postgres-meta
+    tag: v0.80.0
+  
+  replicaCount: 1
+
+# Dependencies
+postgresql:
+  enabled: false
+
+redis:
+  enabled: false
+
+minio:
+  enabled: false
+
+# Security
+networkPolicy:
+  enabled: false
+
+podSecurityPolicy:
+  enabled: false
+
+# Monitoring
+monitoring:
+  enabled: false
+
+# Backup
+backup:
+  enabled: false

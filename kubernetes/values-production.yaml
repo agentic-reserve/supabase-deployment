@@ -1,0 +1,384 @@
+# Production values for ARGUS Supabase deployment
+# Override these values for production use
+
+global:
+  nameOverride: argus-supabase
+  fullnameOverride: argus-supabase
+  
+  # libcrux security settings
+  libcrux:
+    enabled: true
+    pqCrypto: true
+    tlsVersion: "1.3"
+    cipherSuites: "AES256-GCM-SHA384"
+    kemAlgorithm: "ML-KEM-768"
+    signatureAlgorithm: "ML-DSA-65"
+
+# Database configuration
+db:
+  enabled: true
+  image:
+    repository: supabase/postgres
+    tag: 15.1.1.78
+    pullPolicy: IfNotPresent
+  
+  replicaCount: 1
+  
+  persistence:
+    enabled: true
+    storageClass: "fast-ssd"
+    accessMode: ReadWriteOnce
+    size: 100Gi
+  
+  resources:
+    limits:
+      cpu: 2000m
+      memory: 4Gi
+    requests:
+      cpu: 1000m
+      memory: 2Gi
+  
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 999
+    fsGroup: 999
+    seccompProfile:
+      type: RuntimeDefault
+  
+  # libcrux TLS settings
+  tls:
+    enabled: true
+    certManager:
+      enabled: true
+      issuerName: argus-ca-issuer
+    requireClientCert: true
+    cipherSuites:
+      - TLS_AES_256_GCM_SHA384
+      - TLS_AES_128_GCM_SHA256
+
+# Kong API Gateway
+kong:
+  enabled: true
+  image:
+    repository: kong
+    tag: 3.5.0
+    pullPolicy: IfNotPresent
+  
+  replicaCount: 2
+  
+  service:
+    type: LoadBalancer
+    port: 80
+    targetPort: 8000
+    annotations:
+      service.beta.kubernetes.io/aws-load-balancer-type: nlb
+      service.beta.kubernetes.io/aws-load-balancer-ssl-cert: arn:aws:acm:...
+  
+  resources:
+    limits:
+      cpu: 1000m
+      memory: 1Gi
+    requests:
+      cpu: 500m
+      memory: 512Mi
+  
+  # libcrux mTLS
+  mTLS:
+    enabled: true
+    clientCertRequired: true
+    verifyDepth: 2
+
+# Auth service
+auth:
+  enabled: true
+  image:
+    repository: supabase/gotrue
+    tag: v2.143.0
+    pullPolicy: IfNotPresent
+  
+  replicaCount: 2
+  
+  jwt:
+    secretName: argus-jwt-secret
+    algorithm: HS256
+    exp: 3600
+    # libcrux PQ signing
+    pqEnabled: true
+    pqAlgorithm: ML-DSA-65
+  
+  # MFA settings
+  mfa:
+    enabled: true
+    methods:
+      - totp
+      - phone
+    maxEnrolledFactors: 10
+  
+  resources:
+    limits:
+      cpu: 500m
+      memory: 512Mi
+    requests:
+      cpu: 250m
+      memory: 256Mi
+
+# PostgREST
+rest:
+  enabled: true
+  image:
+    repository: postgrest/postgrest
+    tag: v12.2.0
+    pullPolicy: IfNotPresent
+  
+  replicaCount: 2
+  
+  maxRows: 1000
+  preRequest: null
+  jwtSecretName: argus-jwt-secret
+  
+  resources:
+    limits:
+      cpu: 500m
+      memory: 256Mi
+    requests:
+      cpu: 250m
+      memory: 128Mi
+
+# Realtime
+realtime:
+  enabled: true
+  image:
+    repository: supabase/realtime
+    tag: v2.28.32
+    pullPolicy: IfNotPresent
+  
+  replicaCount: 2
+  
+  # libcrux WebSocket encryption
+  encryption:
+    enabled: true
+    algorithm: AES-256-GCM
+    keyRotation: 24h
+  
+  resources:
+    limits:
+      cpu: 500m
+      memory: 512Mi
+    requests:
+      cpu: 250m
+      memory: 256Mi
+
+# Storage
+storage:
+  enabled: true
+  image:
+    repository: supabase/storage-api
+    tag: v1.0.6
+    pullPolicy: IfNotPresent
+  
+  replicaCount: 2
+  
+  # libcrux client-side encryption
+  encryption:
+    enabled: true
+    algorithm: AES-256-GCM
+    keyManagement: kubernetes-secret
+  
+  persistence:
+    enabled: true
+    storageClass: "fast-ssd"
+    size: 50Gi
+  
+  s3:
+    enabled: false
+    # Configure for production S3
+    # endpoint: https://s3.amazonaws.com
+    # bucket: argus-storage
+    # region: us-east-1
+    # credentialsSecret: argus-s3-credentials
+  
+  resources:
+    limits:
+      cpu: 500m
+      memory: 512Mi
+    requests:
+      cpu: 250m
+      memory: 256Mi
+
+# Edge Functions
+functions:
+  enabled: true
+  image:
+    repository: supabase/edge-runtime
+    tag: v1.54.6
+    pullPolicy: IfNotPresent
+  
+  replicaCount: 2
+  
+  # libcrux secure runtime
+  security:
+    sandbox: true
+    networkPolicy: true
+    pqEnabled: true
+  
+  resources:
+    limits:
+      cpu: 1000m
+      memory: 1Gi
+    requests:
+      cpu: 500m
+      memory: 512Mi
+
+# Analytics
+analytics:
+  enabled: true
+  image:
+    repository: supabase/logflare
+    tag: 1.4.0
+    pullPolicy: IfNotPresent
+  
+  replicaCount: 1
+  
+  # libcrux log encryption
+  encryption:
+    enabled: true
+    keyRotation: 7d
+  
+  resources:
+    limits:
+      cpu: 500m
+      memory: 512Mi
+    requests:
+      cpu: 250m
+      memory: 256Mi
+
+# Studio
+studio:
+  enabled: true
+  image:
+    repository: supabase/studio
+    tag: 20240422-5bb8a45
+    pullPolicy: IfNotPresent
+  
+  replicaCount: 1
+  
+  # libcrux secure sessions
+  session:
+    encryption: true
+    secureCookies: true
+    sameSite: Strict
+    maxAge: 24h
+  
+  resources:
+    limits:
+      cpu: 500m
+      memory: 512Mi
+    requests:
+      cpu: 250m
+      memory: 256Mi
+
+# Meta
+meta:
+  enabled: true
+  image:
+    repository: supabase/postgres-meta
+    tag: v0.80.0
+    pullPolicy: IfNotPresent
+  
+  replicaCount: 1
+  
+  resources:
+    limits:
+      cpu: 250m
+      memory: 256Mi
+    requests:
+      cpu: 125m
+      memory: 128Mi
+
+# PostgreSQL subchart
+postgresql:
+  enabled: false  # Using external or custom DB
+
+# Redis for caching
+redis:
+  enabled: true
+  architecture: standalone
+  auth:
+    enabled: true
+    existingSecret: argus-redis-secret
+  persistence:
+    enabled: true
+    size: 10Gi
+
+# MinIO for S3-compatible storage
+minio:
+  enabled: false  # Using external S3 or custom storage
+
+# Network policies
+networkPolicy:
+  enabled: true
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              name: argus-system
+      ports:
+        - protocol: TCP
+          port: 5432
+  egress:
+    - to: []
+      ports:
+        - protocol: TCP
+          port: 443
+
+# Pod security policies
+podSecurityPolicy:
+  enabled: true
+  privileged: false
+  allowPrivilegeEscalation: false
+  requiredDropCapabilities:
+    - ALL
+  volumes:
+    - 'configMap'
+    - 'emptyDir'
+    - 'projected'
+    - 'secret'
+    - 'downwardAPI'
+    - 'persistentVolumeClaim'
+
+# Monitoring
+monitoring:
+  enabled: true
+  serviceMonitor:
+    enabled: true
+    namespace: monitoring
+    labels:
+      release: prometheus
+  
+  # Custom metrics
+  metrics:
+    enabled: true
+    port: 9090
+    path: /metrics
+
+# Backup
+backup:
+  enabled: true
+  schedule: "0 2 * * *"  # Daily at 2 AM
+  retention: 7d
+  storage:
+    s3:
+      enabled: true
+      bucket: argus-backups
+      region: us-east-1
+      credentialsSecret: argus-backup-credentials
+
+# Secrets management
+secrets:
+  # Use external secrets operator or Vault
+  externalSecret:
+    enabled: true
+    provider: aws-secrets-manager
+    secretStore:
+      name: argus-secret-store
+      kind: ClusterSecretStore

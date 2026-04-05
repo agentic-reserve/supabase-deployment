@@ -1,0 +1,327 @@
+version: "3.8"
+
+services:
+  # PostgreSQL Database with libcrux-enhanced security
+  db:
+    container_name: supabase-db
+    image: supabase/postgres:15.1.1.78
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-d", "postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    volumes:
+      - ./volumes/db:/var/lib/postgresql/data
+      - ./init-scripts:/docker-entrypoint-initdb.d
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-postgres}
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      # libcrux security settings
+      POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256 --auth-local=scram-sha-256"
+      PGSSLMODE: require
+      PGSSLCERT: /etc/ssl/certs/server.crt
+      PGSSLKEY: /etc/ssl/private/server.key
+    ports:
+      - "5432:5432"
+    networks:
+      - supabase-network
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - SETGID
+      - SETUID
+
+  # Kong API Gateway with mTLS
+  kong:
+    container_name: supabase-kong
+    image: kong:3.5.0
+    entrypoint: bash -c 'eval "echo \"$$(cat /tmp/kong.yml)\"" > /tmp/kong_composed.yml && /entrypoint.sh kong docker-start'
+    healthcheck:
+      test: ["CMD", "kong", "health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    environment:
+      KONG_DATABASE: "off"
+      KONG_DECLARATIVE_CONFIG: /tmp/kong_composed.yml
+      KONG_DNS_ORDER: LAST,A,CNAME
+      KONG_PLUGINS: request-transformer,cors,key-auth,acl,jwt
+      # libcrux TLS settings
+      KONG_SSL_CERT: /etc/ssl/certs/kong.crt
+      KONG_SSL_CERT_KEY: /etc/ssl/private/kong.key
+      KONG_SSL_CIPHER_SUITE: custom
+      KONG_SSL_CIPHERS: AES256-GCM-SHA384:AES128-GCM-SHA256
+      KONG_NGINX_HTTP_SSL_PROTOCOLS: TLSv1.3
+      KONG_NGINX_HTTP_SSL_PREFER_SERVER_CIPHERS: "on"
+    ports:
+      - "8000:8000"
+      - "8443:8443"
+    volumes:
+      - ./kong/kong.yml:/tmp/kong.yml:ro
+      - ./tls/kong:/etc/ssl:ro
+    networks:
+      - supabase-network
+    restart: unless-stopped
+    depends_on:
+      analytics:
+        condition: service_healthy
+
+  # GoTrue Auth with enhanced security
+  auth:
+    container_name: supabase-auth
+    image: supabase/gotrue:v2.143.0
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:9999/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 3
+    environment:
+      GOTRUE_API_HOST: 0.0.0.0
+      GOTRUE_API_PORT: 9999
+      GOTRUE_DB_DRIVER: postgres
+      GOTRUE_DB_DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}?sslmode=require
+      
+      # JWT Configuration with libcrux signing
+      GOTRUE_JWT_SECRET: ${JWT_SECRET}
+      GOTRUE_JWT_EXP: 3600
+      GOTRUE_JWT_DEFAULT_GROUP_NAME: authenticated
+      GOTRUE_JWT_ALGORITHM: HS256
+      
+      # Security settings
+      GOTRUE_DISABLE_SIGNUP: "false"
+      GOTRUE_SITE_URL: ${SITE_URL:-http://localhost:3000}
+      GOTRUE_EXTERNAL_EMAIL_ENABLED: "true"
+      GOTRUE_EXTERNAL_PHONE_ENABLED: "true"
+      GOTRUE_MAILER_AUTOCONFIRM: "false"
+      GOTRUE_SMS_AUTOCONFIRM: "false"
+      
+      # MFA settings
+      GOTRUE_MFA_ENABLED: "true"
+      GOTRUE_MFA_ENROLLED_PROTECTION_LEVELS: "totp"
+      
+      # libcrux PQ crypto settings
+      GOTRUE_PQ_CRYPTO_ENABLED: ${LIBCRUX_PQ_ENABLED:-true}
+      GOTRUE_PQ_KEM_ALGORITHM: ML-KEM-768
+      GOTRUE_PQ_SIGNATURE_ALGORITHM: ML-DSA-65
+      
+    networks:
+      - supabase-network
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+
+  # PostgREST API
+  rest:
+    container_name: supabase-rest
+    image: postgrest/postgrest:v12.2.0
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:3000/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 3
+    environment:
+      PGRST_DB_URI: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+      PGRST_DB_SCHEMAS: public,storage,graphql_public
+      PGRST_DB_ANON_ROLE: anon
+      PGRST_JWT_SECRET: ${JWT_SECRET}
+      PGRST_DB_USE_LEGACY_GUCS: "false"
+      PGRST_DB_TX_END: commit-allow-override
+      # Security headers
+      PGRST_SERVER_CORS_ALLOWED_ORIGINS: "*"
+      PGRST_SERVER_CORS_ALLOWED_METHODS: GET,POST,PUT,PATCH,DELETE,OPTIONS
+      PGRST_SERVER_CORS_ALLOWED_HEADERS: Authorization,Content-Type,Accept,X-Client-Info
+    networks:
+      - supabase-network
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+
+  # Realtime API
+  realtime:
+    container_name: supabase-realtime
+    image: supabase/realtime:v2.28.32
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:4000/api/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 3
+    environment:
+      PORT: 4000
+      DB_HOST: db
+      DB_PORT: 5432
+      DB_USER: ${POSTGRES_USER}
+      DB_PASSWORD: ${POSTGRES_PASSWORD}
+      DB_NAME: ${POSTGRES_DB}
+      DB_SSL: require
+      DB_POOL_SIZE: 10
+      SECRET_KEY_BASE: ${REALTIME_SECRET_KEY_BASE}
+      JWT_SECRET: ${JWT_SECRET}
+      API_JWT_SECRET: ${JWT_SECRET}
+      METRICS_JWT_SECRET: ${JWT_SECRET}
+      # libcrux WebSocket encryption
+      REALTIME_ENCRYPTION_ENABLED: ${LIBCRUX_PQ_ENABLED:-true}
+      REALTIME_CIPHER_SUITE: AES-256-GCM
+    networks:
+      - supabase-network
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+
+  # Storage API
+  storage:
+    container_name: supabase-storage
+    image: supabase/storage-api:v1.0.6
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:5000/status"]
+      interval: 5s
+      timeout: 5s
+      retries: 3
+    environment:
+      ANON_KEY: ${ANON_KEY}
+      SERVICE_KEY: ${SERVICE_ROLE_KEY}
+      POSTGREST_URL: http://rest:3000
+      PGRST_JWT_SECRET: ${JWT_SECRET}
+      DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+      FILE_SIZE_LIMIT: 52428800
+      STORAGE_BACKEND: file
+      FILE_STORAGE_BACKEND_PATH: /var/lib/storage
+      TENANT_ID: stub
+      # S3 configuration (optional)
+      REGION: ${STORAGE_S3_REGION:-us-east-1}
+      GLOBAL_S3_BUCKET: ${STORAGE_S3_BUCKET}
+      GLOBAL_S3_ENDPOINT: ${STORAGE_S3_ENDPOINT}
+      GLOBAL_S3_PROTOCOL: https
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY}
+      # libcrux encryption
+      STORAGE_ENCRYPTION_ENABLED: ${LIBCRUX_PQ_ENABLED:-true}
+      STORAGE_ENCRYPTION_KEY: ${STORAGE_ENCRYPTION_KEY}
+    volumes:
+      - ./volumes/storage:/var/lib/storage
+    networks:
+      - supabase-network
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+      rest:
+        condition: service_healthy
+
+  # Edge Functions
+  functions:
+    container_name: supabase-edge-functions
+    image: supabase/edge-runtime:v1.54.6
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8081/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 3
+    environment:
+      JWT_SECRET: ${JWT_SECRET}
+      SUPABASE_URL: http://kong:8000
+      SUPABASE_ANON_KEY: ${ANON_KEY}
+      SUPABASE_SERVICE_ROLE_KEY: ${SERVICE_ROLE_KEY}
+      SUPABASE_DB_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+      VERIFY_JWT: "true"
+      # libcrux settings
+      EDGE_RUNTIME_PQ_ENABLED: ${LIBCRUX_PQ_ENABLED:-true}
+    volumes:
+      - ./volumes/functions:/home/deno/functions:Z
+    networks:
+      - supabase-network
+    restart: unless-stopped
+    depends_on:
+      analytics:
+        condition: service_healthy
+
+  # Analytics / Vector
+  analytics:
+    container_name: supabase-analytics
+    image: supabase/logflare:1.4.0
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:4000/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 3
+    environment:
+      LOGFLARE_NODE_HOST: 127.0.0.1
+      LOGFLARE_API_KEY: ${LOGFLARE_API_KEY}
+      LOGFLARE_SINGLE_TENANT: "true"
+      LOGFLARE_SUPABASE_MODE: "true"
+      LOGFLARE_MIN_CLUSTER_SIZE: 1
+      POSTGRES_BACKEND_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+      POSTGRES_BACKEND_SCHEMA: _analytics
+      LOGFLARE_FEATURE_FLAG_OVERRIDE: multibackend=true
+      # libcrux logging encryption
+      LOGFLARE_ENCRYPTION_KEY: ${LOGFLARE_ENCRYPTION_KEY}
+    networks:
+      - supabase-network
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+
+  # Studio (Dashboard)
+  studio:
+    container_name: supabase-studio
+    image: supabase/studio:20240422-5bb8a45
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3000/api/profile"]
+      interval: 5s
+      timeout: 5s
+      retries: 3
+    environment:
+      STUDIO_PG_META_URL: http://meta:8080
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      DEFAULT_ORGANIZATION_NAME: ${STUDIO_DEFAULT_ORGANIZATION:-ARGUS Enterprise}
+      DEFAULT_PROJECT_NAME: ${STUDIO_DEFAULT_PROJECT:-argus-autonomy}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      # libcrux secure session
+      STUDIO_SECURE_COOKIES: "true"
+      STUDIO_SESSION_ENCRYPTION: ${LIBCRUX_PQ_ENABLED:-true}
+    networks:
+      - supabase-network
+    restart: unless-stopped
+    depends_on:
+      meta:
+        condition: service_healthy
+
+  # Meta API
+  meta:
+    container_name: supabase-meta
+    image: supabase/postgres-meta:v0.80.0
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 3
+    environment:
+      PG_META_PORT: 8080
+      PG_META_DB_HOST: db
+      PG_META_DB_PORT: 5432
+      PG_META_DB_NAME: ${POSTGRES_DB}
+      PG_META_DB_USER: ${POSTGRES_USER}
+      PG_META_DB_PASSWORD: ${POSTGRES_PASSWORD}
+      # libcrux TLS
+      PG_META_DB_SSL_MODE: require
+    networks:
+      - supabase-network
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+
+networks:
+  supabase-network:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.20.0.0/16

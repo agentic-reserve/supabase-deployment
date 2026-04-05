@@ -1,0 +1,295 @@
+_format_version: "3.0"
+_transform: true
+
+#############################
+# Kong API Gateway Configuration
+# With libcrux TLS/mTLS support
+#############################
+
+services:
+  # Studio Dashboard
+  - name: studio
+    _comment: "Supabase Studio Dashboard"
+    url: http://studio:3000
+    routes:
+      - name: studio-route
+        strip_path: true
+        paths:
+          - /
+    plugins:
+      - name: cors
+        config:
+          origins:
+            - "*"
+          methods:
+            - GET
+            - POST
+            - PUT
+            - PATCH
+            - DELETE
+            - OPTIONS
+          headers:
+            - Authorization
+            - Content-Type
+            - Accept
+            - X-Client-Info
+            - apikey
+
+  # Auth API
+  - name: auth-v1
+    _comment: "GoTrue Auth API"
+    url: http://auth:9999
+    routes:
+      - name: auth-v1-route
+        strip_path: true
+        paths:
+          - /auth/v1
+    plugins:
+      - name: cors
+        config:
+          origins:
+            - "*"
+          methods:
+            - GET
+            - POST
+            - PUT
+            - PATCH
+            - DELETE
+            - OPTIONS
+          headers:
+            - Authorization
+            - Content-Type
+            - Accept
+            - X-Client-Info
+            - apikey
+
+  # REST API (PostgREST)
+  - name: rest-v1
+    _comment: "PostgREST API"
+    url: http://rest:3000
+    routes:
+      - name: rest-v1-route
+        strip_path: true
+        paths:
+          - /rest/v1
+    plugins:
+      - name: cors
+        config:
+          origins:
+            - "*"
+          methods:
+            - GET
+            - POST
+            - PUT
+            - PATCH
+            - DELETE
+            - OPTIONS
+          headers:
+            - Authorization
+            - Content-Type
+            - Accept
+            - X-Client-Info
+            - Prefer
+            - Range
+            - apikey
+      - name: key-auth
+        config:
+          key_names:
+            - apikey
+          hide_credentials: true
+
+  # Realtime API
+  - name: realtime-v1
+    _comment: "Realtime WebSocket API"
+    url: http://realtime:4000
+    routes:
+      - name: realtime-v1-route
+        strip_path: true
+        paths:
+          - /realtime/v1
+    plugins:
+      - name: cors
+        config:
+          origins:
+            - "*"
+          methods:
+            - GET
+            - POST
+            - OPTIONS
+          headers:
+            - Authorization
+            - Content-Type
+            - Accept
+            - X-Client-Info
+            - apikey
+      - name: key-auth
+        config:
+          key_names:
+            - apikey
+          hide_credentials: true
+
+  # Storage API
+  - name: storage-v1
+    _comment: "Supabase Storage API"
+    url: http://storage:5000
+    routes:
+      - name: storage-v1-route
+        strip_path: true
+        paths:
+          - /storage/v1
+    plugins:
+      - name: cors
+        config:
+          origins:
+            - "*"
+          methods:
+            - GET
+            - POST
+            - PUT
+            - PATCH
+            - DELETE
+            - OPTIONS
+          headers:
+            - Authorization
+            - Content-Type
+            - Accept
+            - X-Client-Info
+            - x-amz-date
+            - x-amz-content-sha256
+            - apikey
+      - name: key-auth
+        config:
+          key_names:
+            - apikey
+          hide_credentials: true
+
+  # Edge Functions
+  - name: functions-v1
+    _comment: "Supabase Edge Functions"
+    url: http://functions:8081
+    routes:
+      - name: functions-v1-route
+        strip_path: true
+        paths:
+          - /functions/v1
+    plugins:
+      - name: cors
+        config:
+          origins:
+            - "*"
+          methods:
+            - GET
+            - POST
+            - PUT
+            - PATCH
+            - DELETE
+            - OPTIONS
+          headers:
+            - Authorization
+            - Content-Type
+            - Accept
+            - X-Client-Info
+            - apikey
+      - name: key-auth
+        config:
+          key_names:
+            - apikey
+          hide_credentials: true
+
+  # Meta API
+  - name: meta
+    _comment: "Postgres Meta API"
+    url: http://meta:8080
+    routes:
+      - name: meta-route
+        strip_path: true
+        paths:
+          - /pg
+    plugins:
+      - name: cors
+        config:
+          origins:
+            - "*"
+          methods:
+            - GET
+            - POST
+            - OPTIONS
+          headers:
+            - Authorization
+            - Content-Type
+            - Accept
+            - X-Client-Info
+            - apikey
+      - name: key-auth
+        config:
+          key_names:
+            - apikey
+          hide_credentials: true
+
+  # Analytics API
+  - name: analytics-v1
+    _comment: "Analytics/Logflare API"
+    url: http://analytics:4000
+    routes:
+      - name: analytics-v1-route
+        strip_path: true
+        paths:
+          - /analytics/v1
+    plugins:
+      - name: cors
+        config:
+          origins:
+            - "*"
+          methods:
+            - GET
+            - POST
+            - OPTIONS
+          headers:
+            - Authorization
+            - Content-Type
+            - Accept
+            - X-Client-Info
+            - apikey
+
+# Consumers
+consumers:
+  - username: anon
+    keyauth_credentials:
+      - key: ${ANON_KEY}
+  - username: service_role
+    keyauth_credentials:
+      - key: ${SERVICE_ROLE_KEY}
+
+# Plugins (Global)
+plugins:
+  - name: request-transformer
+    config:
+      add:
+        headers:
+          - X-Frame-Options: DENY
+          - X-Content-Type-Options: nosniff
+          - X-XSS-Protection: 1; mode=block
+          - Referrer-Policy: strict-origin-when-cross-origin
+          - Permissions-Policy: geolocation=(), microphone=(), camera=()
+          # libcrux security headers
+          - X-PQ-Crypto-Enabled: ${LIBCRUX_PQ_ENABLED:-true}
+          - X-TLS-Version: ${LIBCRUX_TLS_VERSION:-1.3}
+
+# Upstreams
+upstreams: []
+
+# Certificates (for TLS)
+certificates:
+  - cert: |
+      -----BEGIN CERTIFICATE-----
+      ${SSL_CERT}
+      -----END CERTIFICATE-----
+    key: |
+      -----BEGIN PRIVATE KEY-----
+      ${SSL_KEY}
+      -----END PRIVATE KEY-----
+    snis:
+      - name: ${KONG_HOSTNAME:-localhost}
+
+# SNIs
+snis: []
